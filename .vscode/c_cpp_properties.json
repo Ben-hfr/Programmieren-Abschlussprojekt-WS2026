@@ -1,0 +1,17 @@
+{
+    "configurations": [
+        {
+            "name": "Win32",
+            "includePath": [
+                "${workspaceFolder}/src",
+                "${workspaceFolder}/thirdparty/eigen-5.0.1",
+                "${workspaceFolder}/thirdparty/MCIGraph_lib",
+                "${workspaceFolder}/thirdparty/MCIGraph_lib/thirdparty/raylib-5.0/src"
+            ],
+            "compilerPath": "C:\\w64devkit\\bin\\g++.exe",
+            "cppStandard": "c++17",
+            "intelliSenseMode": "windows-gcc-x64"
+        }
+    ],
+    "version": 4
+}
