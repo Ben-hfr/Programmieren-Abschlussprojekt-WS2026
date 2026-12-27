@@ -78,3 +78,82 @@ ComputeMatrix Model::element_stiffness(const Spring& s) const {
 
     return kronecker_prod(K, O);
 }
+
+bool Model::is_spring_active(const Spring& s) const {
+    return nodes_[s.get_i()].get_active() && nodes_[s.get_j()].get_active();
+}
+
+// Globale Steifigkeitsmatrix K_g (2N x 2N) aus allen aktiven Federn zusammensetzen.
+// Die 4x4-Elementmatrix besteht aus vier 2x2-Bloecken, die an den DOF-Positionen
+// der beiden Endknoten i und j auf K_g aufaddiert werden.
+ComputeMatrix Model::assemble_global_stiffness() const {
+    const int n_dofs = 2 * static_cast<int>(nodes_.size());
+    ComputeMatrix K_g = ComputeMatrix::Zero(n_dofs, n_dofs);
+
+    for (const Spring& s : springs_) {
+        if (!is_spring_active(s)) {
+            continue;
+        }
+
+        ComputeMatrix K_e = element_stiffness(s);
+        const int dof_i = 2 * s.get_i(); // erster DOF (ux) von Knoten i
+        const int dof_j = 2 * s.get_j(); // erster DOF (ux) von Knoten j
+
+        K_g.block<2, 2>(dof_i, dof_i) += K_e.block<2, 2>(0, 0);
+        K_g.block<2, 2>(dof_i, dof_j) += K_e.block<2, 2>(0, 2);
+        K_g.block<2, 2>(dof_j, dof_i) += K_e.block<2, 2>(2, 0);
+        K_g.block<2, 2>(dof_j, dof_j) += K_e.block<2, 2>(2, 2);
+    }
+
+    return K_g;
+}
+
+// Kraftvektor F (2N) aus den Knotenkraeften [N] aufbauen: F = [fx_0, fz_0, fx_1, fz_1, ...]
+ComputeVector Model::build_force_vector() const {
+    const int n_nodes = static_cast<int>(nodes_.size());
+    ComputeVector F = ComputeVector::Zero(2 * n_nodes);
+
+    for (int id = 0; id < n_nodes; ++id) {
+        F(2 * id)     = nodes_[id].getFx();
+        F(2 * id + 1) = nodes_[id].getFz();
+    }
+
+    return F;
+}
+
+// Liste aller gesperrten DOFs fuer solve().
+// Inaktive Knoten werden komplett gesperrt, sonst haetten ihre DOFs keine
+// Steifigkeit und K_g waere singulaer.
+std::vector<int> Model::build_fixed_indices() const {
+    std::vector<int> fixed;
+    const int n_nodes = static_cast<int>(nodes_.size());
+
+    for (int id = 0; id < n_nodes; ++id) {
+        const Node& n = nodes_[id];
+        const int dof_x = 2 * id;
+        const int dof_z = 2 * id + 1;
+
+        if (!n.get_active()) {
+            fixed.push_back(dof_x);
+            fixed.push_back(dof_z);
+            continue;
+        }
+
+        switch (n.get_support_type()) {
+            case SupportType::Fixed:
+                fixed.push_back(dof_x);
+                fixed.push_back(dof_z);
+                break;
+            case SupportType::Roller_x: // rollt in x -> nur z gesperrt
+                fixed.push_back(dof_z);
+                break;
+            case SupportType::Roller_z: // rollt in z -> nur x gesperrt
+                fixed.push_back(dof_x);
+                break;
+            case SupportType::None:
+                break;
+        }
+    }
+
+    return fixed;
+}

@@ -5,6 +5,11 @@
 
 #include "solver.hpp"
 
+// Lagerarten und gesperrte Freiheitsgrade (DOF ux = 2*id, uz = 2*id + 1):
+//   None     -> nichts gesperrt
+//   Fixed    -> ux und uz gesperrt (Festlager)
+//   Roller_x -> rollt in x-Richtung, nur uz gesperrt (z. B. MBB-Lager rechts unten)
+//   Roller_z -> rollt in z-Richtung, nur ux gesperrt (z. B. MBB-Symmetrierand links)
 enum class SupportType
 {
     None,
@@ -92,6 +97,9 @@ public:
     std::vector<Node>& nodes() { return nodes_; }
     const std::vector<Node>& nodes() const { return nodes_; }
     const std::vector<Spring>& springs() const { return springs_; }
+
+    // Feder ist nur aktiv, wenn beide Endknoten aktiv sind
+    bool is_spring_active(const Spring& s) const;
 
     // Matrix- und Vektor-Erzeugung für den Solver
     ComputeMatrix element_stiffness(const Spring& s) const;
