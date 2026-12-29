@@ -116,9 +116,42 @@ void test_energies() {
     std::cout << std::endl;
 }
 
+// Test 4: Kandidatenauswahl am Kragbalken 5x3 (Energien siehe Test 3b).
+// Erwartung: kleinste Energie zuerst, Lagerknoten (linke Spalte) und Lastknoten 14 fehlen.
+void test_candidates() {
+    std::cout << "--- Test 4: Kandidaten Kragbalken 5x3 ---" << std::endl;
+    Model model(5, 3);
+    for (int row = 0; row < model.get_height(); ++row) {
+        model.node_at(0, row).set_support(SupportType::Fixed);
+    }
+    model.node_at(4, 2).set_force(0.0, 1.0);
+
+    Optimizer opt(model);
+    opt.solve_displacements();
+    opt.compute_energies();
+
+    std::vector<int> candidates = opt.find_removal_candidates();
+    std::cout << "  " << candidates.size() << " Kandidaten (erwartet 15 - 3 Lager - 1 Last = 11):" << std::endl;
+    for (int id : candidates) {
+        std::cout << "    Knoten " << id << ": " << model.node(id).getEnergy() << " J" << std::endl;
+    }
+
+    // Entfernungsmenge fuer ein MBB-grosses Gitter (60x20 = 1200 Knoten, 2 % = 24 pro Iteration)
+    Model big_model(60, 20);
+    Optimizer big_opt(big_model);
+    std::cout << "  Entfernungsmenge 60x20, Iteration 0..6:";
+    for (int it = 0; it <= 6; ++it) {
+        std::cout << " " << big_opt.compute_removal_count(it, 600);
+    }
+    std::cout << " (erwartet 4 9 14 19 24 24 24)" << std::endl;
+    std::cout << "  nur noch 10 Knoten bis zur Soll-Masse: " << big_opt.compute_removal_count(6, 10)
+              << " (erwartet 10)" << std::endl << std::endl;
+}
+
 int main() {
     test_single_spring();
     test_cantilever();
     test_energies();
+    test_candidates();
     return 0;
 }
