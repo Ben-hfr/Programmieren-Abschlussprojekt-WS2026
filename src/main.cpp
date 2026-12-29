@@ -1,7 +1,9 @@
+#include <iomanip>
 #include <iostream>
 #include <vector>
 
 #include "model.hpp"
+#include "optimizer.hpp"
 
 // mcigraph.hpp vorerst nicht eingebunden: raylib definiert selbst ein 'struct Model',
 // das mit unserer Klasse Model kollidiert (Umbenennung mit Ben abstimmen).
@@ -64,8 +66,59 @@ void test_cantilever() {
     std::cout << "  Loesung endlich: " << (u.allFinite() ? "ja" : "nein") << std::endl << std::endl;
 }
 
+// Knotenenergien als Gitter ausgeben (eine Zeile pro Gitterzeile)
+void print_node_energies(const Model& model) {
+    for (int row = 0; row < model.get_height(); ++row) {
+        std::cout << "  ";
+        for (int col = 0; col < model.get_width(); ++col) {
+            std::cout << std::setw(9) << std::fixed << std::setprecision(3)
+                      << model.node_at(col, row).getEnergy();
+        }
+        std::cout << std::endl;
+    }
+    std::cout.unsetf(std::ios::fixed);
+}
+
+// Test 3: Verformungsenergie.
+// Kontrolle ueber die Energiebilanz: Summe aller Federenergien = 1/2 * F^T * u
+void test_energies() {
+    std::cout << "--- Test 3a: Energie einzelne Feder ---" << std::endl;
+    Model spring_model(2, 1);
+    spring_model.node(0).set_support(SupportType::Fixed);
+    spring_model.node(1).set_support(SupportType::Roller_x);
+    spring_model.node(1).set_force(1.0, 0.0);
+
+    Optimizer spring_opt(spring_model);
+    spring_opt.solve_displacements();
+    spring_opt.compute_energies();
+    std::cout << "  Federenergie = " << spring_model.springs()[0].get_energy()
+              << " (erwartet 1/2 * k * u^2 = 0.5)" << std::endl;
+    std::cout << "  Knotenenergien = " << spring_model.node(0).getEnergy() << ", "
+              << spring_model.node(1).getEnergy() << " (erwartet je 0.25)" << std::endl << std::endl;
+
+    std::cout << "--- Test 3b: Energie Kragbalken 5x3 ---" << std::endl;
+    Model model(5, 3);
+    for (int row = 0; row < model.get_height(); ++row) {
+        model.node_at(0, row).set_support(SupportType::Fixed);
+    }
+    model.node_at(4, 2).set_force(0.0, 1.0);
+
+    Optimizer opt(model);
+    opt.solve_displacements();
+    opt.compute_energies();
+
+    const ComputeVector F = model.build_force_vector();
+    const double work = 0.5 * F.dot(opt.get_displacements());
+    std::cout << "  Summe Federenergien = " << opt.get_total_energy()
+              << ", 1/2 * F^T * u = " << work << std::endl;
+    std::cout << "  Knotenenergien [J]:" << std::endl;
+    print_node_energies(model);
+    std::cout << std::endl;
+}
+
 int main() {
     test_single_spring();
     test_cantilever();
+    test_energies();
     return 0;
 }
