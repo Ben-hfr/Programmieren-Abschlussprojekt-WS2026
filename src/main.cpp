@@ -1,5 +1,6 @@
 #include <iomanip>
 #include <iostream>
+#include <string>
 #include <vector>
 
 #include "model.hpp"
@@ -148,10 +149,78 @@ void test_candidates() {
               << " (erwartet 10)" << std::endl << std::endl;
 }
 
+// Kragbalken als Testmodell: linke Spalte eingespannt, Kraft F = 1 N nach unten (+z) unten rechts
+Model make_cantilever(int width, int height) {
+    Model model(width, height);
+    for (int row = 0; row < height; ++row) {
+        model.node_at(0, row).set_support(SupportType::Fixed);
+    }
+    model.node_at(width - 1, height - 1).set_force(0.0, 1.0);
+    return model;
+}
+
+// Ausgabe ja/nein fuer bool
+std::string yes_no(bool value) {
+    return value ? "ja" : "nein";
+}
+
+// Test 5: Integritaetspruefung
+void test_integrity() {
+    std::cout << "--- Test 5: Integritaetspruefung ---" << std::endl;
+
+    // a) gesunde Struktur: Ecke oben rechts darf entfernt werden
+    Model model_a = make_cantilever(5, 3);
+    Optimizer opt_a(model_a);
+    std::cout << "  a) Knoten 4 entfernbar: " << yes_no(opt_a.can_remove(4)) << " (erwartet ja)" << std::endl;
+
+    // b) lokale Stabilitaet: Knoten 3 fehlt bereits. Ohne Knoten 9 haette Knoten 4
+    //    nur noch eine einzige (diagonale) Feder und wuerde pendeln.
+    Model model_b = make_cantilever(5, 3);
+    model_b.node(3).set_active(false);
+    Optimizer opt_b(model_b);
+    std::cout << "  b) Knoten 9 entfernbar: " << yes_no(opt_b.can_remove(9)) << " (erwartet nein, Nachbar instabil)" << std::endl;
+
+    // c) Zusammenhang: Spalte 2 ist bis auf Knoten 7 leer. Ohne Knoten 7 zerfaellt die Struktur.
+    Model model_c = make_cantilever(5, 3);
+    model_c.node(2).set_active(false);
+    model_c.node(12).set_active(false);
+    Optimizer opt_c(model_c);
+    std::cout << "  c) Knoten 7 entfernbar: " << yes_no(opt_c.can_remove(7)) << " (erwartet nein, Struktur zerfaellt)" << std::endl;
+
+    // d) Lager- und Lastknoten sind geschuetzt
+    std::cout << "  d) Lager 0 / Last 14 entfernbar: " << yes_no(opt_a.can_remove(0)) << " / "
+              << yes_no(opt_a.can_remove(14)) << " (erwartet nein / nein)" << std::endl;
+
+    // e) remove_nodes: drei Knoten mit kleinster Energie nacheinander pruefen und entfernen
+    Model model_e = make_cantilever(5, 3);
+    Optimizer opt_e(model_e);
+    opt_e.solve_displacements();
+    opt_e.compute_energies();
+    std::vector<int> removed = opt_e.remove_nodes(opt_e.find_removal_candidates(), 3);
+    std::cout << "  e) entfernt:";
+    for (int id : removed) {
+        std::cout << " " << id;
+    }
+    opt_e.solve_displacements();
+    std::cout << " (erwartet 4 3 9), danach gueltig: " << yes_no(opt_e.has_valid_displacements()) << std::endl;
+
+    // f) Gelenk: im 4x2-Balken haengt ohne Knoten 2 ein Dreieck nur noch an Knoten 6.
+    //    Zusammenhang und Nachbarn sind ok, aber K_g ist singulaer -> Sicherheitsnetz greift.
+    Model model_f = make_cantilever(4, 2);
+    Optimizer opt_f(model_f);
+    std::cout << "  f) Knoten 2 laut can_remove entfernbar: " << yes_no(opt_f.can_remove(2)) << std::endl;
+    model_f.node(2).set_active(false);
+    opt_f.solve_displacements();
+    std::cout << "     max |u| = " << opt_f.get_displacements().cwiseAbs().maxCoeff()
+              << ", gueltig: " << yes_no(opt_f.has_valid_displacements()) << " (erwartet nein)" << std::endl
+              << std::endl;
+}
+
 int main() {
     test_single_spring();
     test_cantilever();
     test_energies();
     test_candidates();
+    test_integrity();
     return 0;
 }

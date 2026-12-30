@@ -1,11 +1,21 @@
 #include "optimizer.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
+#include <queue>
 #include <utility>
 #include <vector>
 // Liste an Referenzen, sonst wird mit kopien gearbeitet
-Optimizer::Optimizer(Model& model) : model_(model) {}
+// Im Rumpf wird einmalig die Nachbarschaftsliste aus den Federn aufgebaut.
+// Die Federn aendern sich nie (nur aktiv/inaktiv ueber die Knoten), daher reicht das einmal.
+Optimizer::Optimizer(Model& model) : model_(model) {
+    neighbors_.resize(model_.nodes().size());
+    for (const Spring& s : model_.springs()) {
+        neighbors_[s.get_i()].push_back(s.get_j());
+        neighbors_[s.get_j()].push_back(s.get_i());
+    }
+}
 
 // Setzt die schritte zusammen und löst diese
 // Zwischenergebenis wird in u_ gespeichert für compute_energies
@@ -123,4 +133,131 @@ int Optimizer::compute_removal_count(int iteration, int nodes_to_remove) const {
         count = nodes_to_remove;
     }
     return count;
+}
+
+bool Optimizer::is_connected_without(int removed_id) const {
+    const std::vector<Node>& nodes = model_.nodes();
+    const int n_nodes = static_cast<int>(nodes.size());
+
+    // Aktive Knoten zaehlen (ohne den Kandidaten) und ein Lager als Startpunkt suchen
+    // Kandidat wird nicht deaktiviert, sondern nur ausgeblendet. 
+    // Dadurch ändert dieser nichts am Model
+    int active_count = 0;
+    int start = -1;
+    for (int id = 0; id < n_nodes; ++id) {
+        if (id == removed_id || !nodes[id].get_active()) {
+            continue;
+        }
+        ++active_count;
+        if (start == -1 && nodes[id].get_support_type() != SupportType::None) {
+            start = id;
+        }
+    }
+    if (start == -1) {
+        return false; // ohne Lager kann keine Last abgetragen werden
+    }
+
+    // Breitensuche: alle Knoten markieren, die ueber aktive Federn erreichbar sind
+    // Struktur = queue
+    // alle knoten in queue 
+    std::vector<bool> visited(n_nodes, false);
+    std::queue<int> queue;
+    queue.push(start);
+    visited[start] = true;
+    int reached = 1;
+    // solange queue noch nicht leer
+    while (!queue.empty()) {
+        const int current = queue.front();
+        queue.pop();
+
+        for (int next : neighbors_[current]) {
+            if (next == removed_id || visited[next] || !nodes[next].get_active()) {
+                continue;
+            }
+            visited[next] = true; // verhindert, dass knoten mehrmals gezählt werden können
+            ++reached;
+            queue.push(next);
+        }
+    }
+
+    // Zusammenhaengend, wenn jeder aktive Knoten erreicht wurde. Damit haengen auch alle
+    // Lastknoten (immer aktiv) ueber einen Lastpfad an einem Lager.
+    return reached == active_count;
+}
+
+bool Optimizer::has_two_independent_springs(int id, int removed_id) const {
+    const std::vector<Node>& nodes = model_.nodes();
+
+    // Alle Nachbarn sammeln, zu denen nach dem Entfernen noch eine aktive Feder fuehrt
+    std::vector<int> others;
+    for (int other : neighbors_[id]) {
+        if (other != removed_id && nodes[other].get_active()) {
+            others.push_back(other);
+        }
+    }
+
+    // Zwei Federn sind unabhaengig, wenn ihre Richtungen nicht parallel sind
+    // (2D-Kreuzprodukt ungleich 0). Eine Feder allein oder nur parallele Federn
+    // koennen den Knoten nicht in beide Richtungen halten.
+    const int n_others = static_cast<int>(others.size());
+    for (int a = 0; a < n_others; ++a) {
+        for (int b = a + 1; b < n_others; ++b) {
+            const double dx_a = nodes[others[a]].getX() - nodes[id].getX();
+            const double dz_a = nodes[others[a]].getZ() - nodes[id].getZ();
+            const double dx_b = nodes[others[b]].getX() - nodes[id].getX();
+            const double dz_b = nodes[others[b]].getZ() - nodes[id].getZ();
+            const double cross = dx_a * dz_b - dz_a * dx_b;
+            if (std::fabs(cross) > 1e-9) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+    // fuehrt den stabilitäts check für die nachbarn aus 
+    // 
+bool Optimizer::neighbors_stay_stable(int removed_id) const {
+    const std::vector<Node>& nodes = model_.nodes();
+
+    for (int nb : neighbors_[removed_id]) {
+        if (!nodes[nb].get_active() || nodes[nb].get_support_type() == SupportType::Fixed) {
+            continue; // inaktive Knoten und Festlager muessen nicht gehalten werden
+        }
+        if (!has_two_independent_springs(nb, removed_id)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Optimizer::can_remove(int id) const {
+    if (!model_.node(id).get_active() || is_protected(id)) {
+        return false;
+    }
+    // Lokale Pruefung zuerst, weil sie viel billiger ist als die BFS ueber alle Knoten
+    return neighbors_stay_stable(id) && is_connected_without(id);
+}
+    
+std::vector<int> Optimizer::remove_nodes(const std::vector<int>& candidates, int max_count) {
+    std::vector<int> removed;
+
+    for (int id : candidates) {
+        if (static_cast<int>(removed.size()) >= max_count) {
+            break;
+        }
+        // Sofort deaktivieren, damit der naechste Kandidat gegen den neuen Zustand geprueft wird
+        if (can_remove(id)) {
+            model_.node(id).set_active(false);
+            removed.push_back(id);
+        }
+    }
+    return removed; // list der tatsächlich entfernten IDs 
+}
+
+bool Optimizer::has_valid_displacements() const {
+    if (u_.size() == 0 || !u_.allFinite()) { //allFinite prüft auf inf oder NaN
+        return false;
+    }
+    return u_.cwiseAbs().maxCoeff() < max_displacement_; //cwiseAbs().maxCoeff() ergibt den groeßten Betrag aller Verschiebungen.
 }
