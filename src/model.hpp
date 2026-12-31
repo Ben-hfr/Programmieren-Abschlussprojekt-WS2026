@@ -96,6 +96,7 @@ public:
 
     std::vector<Node>& nodes() { return nodes_; }
     const std::vector<Node>& nodes() const { return nodes_; }
+    std::vector<Spring>& springs() { return springs_; }
     const std::vector<Spring>& springs() const { return springs_; }
 
     // Feder ist nur aktiv, wenn beide Endknoten aktiv sind
