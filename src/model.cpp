@@ -2,9 +2,6 @@
 #include <iostream>
 #include <cmath>
 
-//maybe make the build method private and only open the build method via Model::Model(int width, int height) constructor
-
-//Model::Build_Model(int width, int height):
 //constructor initializes the node's coordinates with default values of 0.0 for both x and z.
 Node::Node(double x, double z) : x_(x), z_(z) {} 
 //constructor initializes the spring's endpoint node indices and stiffness.
@@ -56,20 +53,19 @@ void Model::build_model() {
     }   
 }
 
-// Set boundary conditions for the nodes
-// This method sets the support type for the nodes at the left and right boundaries of the model.
+// Berechnet die 4x4-Elementsteifigkeitsmatrix K_o einer gedrehten 2D-Feder
 ComputeMatrix Model::element_stiffness(const Spring& s) const {
     const Node& node_i = nodes_[s.get_i()]; // Access the first endpoint node of the spring
     const Node& node_j = nodes_[s.get_j()]; // Access the second endpoint node of the spring
 
     ComputeVector e_n(2); // Create a 2D vector to represent the spring's direction
     e_n << (node_j.getX() - node_i.getX()), (node_j.getZ() - node_i.getZ()); // Calculate the direction vector from node_i to node_j
-    if (e_n.norm() > 0) {
+    if (e_n.norm() > 0.0) {
         e_n.normalize(); // Normalize the direction vector to unit length
     }
     else {
         std::cerr << "Warning: Zero-length spring between nodes " << s.get_i() << " and " << s.get_j() << std::endl;
-        // To-Do: impelement error handling for zero-length spring
+        return ComputeMatrix::Zero(4, 4);
     }
 
     ComputeMatrix O = e_n * e_n.transpose(); // Compute the outer product of the direction vector with itself
@@ -114,6 +110,9 @@ ComputeVector Model::build_force_vector() const {
     ComputeVector F = ComputeVector::Zero(2 * n_nodes);
 
     for (int id = 0; id < n_nodes; ++id) {
+        if (!nodes_[id].get_active()) {
+            continue;
+        }
         F(2 * id)     = nodes_[id].getFx();
         F(2 * id + 1) = nodes_[id].getFz();
     }
