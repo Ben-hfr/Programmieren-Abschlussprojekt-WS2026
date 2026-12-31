@@ -2,7 +2,7 @@
 
 #include "gui.hpp"
 #include "model.hpp"
-using namespace std;
+#include "solver.hpp"
 
 int main() {
     // Bei Programmstart automatisch einen Balken aus 30x10 Massenpunkten erzeugen
@@ -10,15 +10,17 @@ int main() {
     const int height = 10;
     Model model(width, height);
 
-    // Klassischer Zweifeld-/Einfeld-Balken (MBB-artig):
+    // Klassischer Einfeld-Balken (MBB-artig):
     // Festlager links unten, Loslager (in x beweglich) rechts unten, Kraft mittig oben nach unten
     model.node_at(0, height - 1).set_support(SupportType::Fixed);
     model.node_at(width - 1, height - 1).set_support(SupportType::Roller_x);
     model.node_at(width / 2, 0).set_force(0.0, 10.0);
 
-    cout << "Berechne Verformung fuer " << width << "x" << height << "-Balken..." << endl;
-    //const ComputeVector displacements = solve_model_sparse(model);
+    std::cout << "Berechne Verformung fuer " << width << "x" << height << "-Balken..." << std::endl;
+    const ComputeVector displacements = solve_model_sparse(model);
 
-    //run_gui(model, displacements);
+    Gui gui(model, displacements);
+    gui.run();
+
     return 0;
 }

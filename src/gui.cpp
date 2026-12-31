@@ -14,6 +14,30 @@
 #include "mcigraph.hpp"
 #undef Model
 
+// Konstruktor der Gui-Klasse, der das Model und die Verschiebungen initialisiert.
+Gui::Gui(const Model& model, const ComputeVector& displacements)
+    : model_(model), displacements_(displacements) {
+    // Maximale Verschiebung bestimmen, um die Durchbiegung gut sichtbar zu skalieren
+    const int n_nodes = static_cast<int>(model_.nodes().size());
+    for (int i = 0; i < n_nodes; ++i) {
+        const double ux = displacements_(2 * i);
+        const double uz = displacements_(2 * i + 1);
+        max_disp_ = std::max(max_disp_, std::hypot(ux, uz));
+    }
+
+    const double target_sag_cells = 0.14 * static_cast<double>(model_.get_height());
+    disp_scale_ = (max_disp_ > 1e-12) ? (target_sag_cells / max_disp_) : 1.0;
+
+    std::ostringstream info_stream;
+    info_stream << std::fixed << std::setprecision(2)
+                << "Balken " << model_.get_width() << "x" << model_.get_height()
+                << " | Knoten: " << n_nodes
+                << " | Federn: " << model_.springs().size()
+                << " | max |u| = " << max_disp_
+                << " (Skalierung x" << disp_scale_ << ")";
+    info_text_ = info_stream.str();
+}
+
 void Gui::draw_force_arrow(int x, int y, int length) const {
     // Schaft (etwas dicker durch 3 parallele Linien)
     draw_line(x - 1, y - length, x - 1, y, 210, 40, 40);
