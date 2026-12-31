@@ -25,13 +25,146 @@ void Gui::draw_force_arrow(int x, int y, int length) const {
 }
 
 void Gui::draw_support_symbol(int x, int y, SupportType type) const {
-
+     if (type == SupportType::Fixed) {
+        draw_line(x, y, x - 11, y + 16, 20, 140, 60);
+        draw_line(x, y, x + 11, y + 16, 20, 140, 60);
+        draw_line(x - 14, y + 16, x + 14, y + 16, 20, 140, 60);
+        for (int s = -12; s <= 12; s += 6) {
+            draw_line(x + s, y + 16, x + s - 4, y + 22, 20, 140, 60);
+        }
+    } else if (type == SupportType::Roller_x) {
+        draw_line(x, y, x - 11, y + 14, 0, 130, 150);
+        draw_line(x, y, x + 11, y + 14, 0, 130, 150);
+        draw_line(x - 11, y + 14, x + 11, y + 14, 0, 130, 150);
+        draw_circle(x - 6, y + 18, 3, true, 0, 130, 150);
+        draw_circle(x + 6, y + 18, 3, true, 0, 130, 150);
+        draw_line(x - 14, y + 22, x + 14, y + 22, 0, 130, 150);
+    } else if (type == SupportType::Roller_z) {
+        draw_line(x, y, x - 14, y - 9, 0, 130, 150);
+        draw_line(x, y, x - 14, y + 9, 0, 130, 150);
+        draw_line(x - 14, y - 9, x - 14, y + 9, 0, 130, 150);
+        draw_line(x - 19, y - 12, x - 19, y + 12, 0, 130, 150);
+    }
 }
 
 void Gui::draw_beam(double cell_size, double offset_x, double offset_y) const {
+    // Hilfsfunktionen, um die Bildschirmkoordinaten eines Knotens zu berechnen
+    const auto& nodes = model_.nodes();
+    const auto& springs = model_.springs();
+    const double active_scale = show_deformed_ ? disp_scale_ : 0.0;
+    // Lambda-Funktionen, um die Bildschirmkoordinaten eines Knotens zu berechnen
+    // Diese verwenden die aktuellen Verschiebungen, um die verformte Position zu berechnen
+    auto screen_x = [&](int idx) -> int {
+        const double ux = displacements_(2 * idx);
+        return static_cast<int>(std::lround(offset_x + (nodes[idx].getX() + active_scale * ux) * cell_size));
+    };
+    auto screen_y = [&](int idx) -> int {
+        const double uz = displacements_(2 * idx + 1);
+        return static_cast<int>(std::lround(offset_y + (nodes[idx].getZ() + active_scale * uz) * cell_size));
+    };
 
+    // Im verformten Modus eine dezente Referenz-Umrisslinie der Ausgangslage zeichnen
+    if (show_deformed_) {
+        const int rx = static_cast<int>(std::lround(offset_x));
+        const int ry = static_cast<int>(std::lround(offset_y));
+        const int rw = static_cast<int>(std::lround((model_.get_width() - 1) * cell_size));
+        const int rh = static_cast<int>(std::lround((model_.get_height() - 1) * cell_size));
+        draw_rect(rx, ry, rw, rh, true, 185, 190, 200);
+    }
+
+    // 1. Alle aktiven Federn als Linien zeichnen
+    const int spring_r = show_deformed_ ? 35 : 65;
+    const int spring_g = show_deformed_ ? 95 : 75;
+    const int spring_b = show_deformed_ ? 165 : 90;
+
+    // es wird eine Schleife ueber alle Federn gemacht und fuer jede Feder wird geprueft, ob sie aktiv ist.
+    for (const Spring& s : springs) {
+        if (!model_.is_spring_active(s)) {
+            continue;
+        }
+        const int i = s.get_i();
+        const int j = s.get_j();
+        draw_line(screen_x(i), screen_y(i), screen_x(j), screen_y(j), spring_r, spring_g, spring_b);
+    }
+
+    // 2. Alle aktiven Massenpunkte zeichnen (Groesse passt sich an den Gitterabstand an)
+    const int node_r = show_deformed_ ? 15 : 25;
+    const int node_g = show_deformed_ ? 45 : 30;
+    const int node_b = show_deformed_ ? 95 : 40;
+    const int node_radius = std::clamp(static_cast<int>(std::lround(cell_size * 0.12)), 1, 5);
+
+    // es wird eine Schleife ueber alle Knoten gemacht und fuer jeden Knoten wird geprueft, ob er aktiv ist.
+    // Wenn ja, werden die Bildschirmkoordinaten berechnet und der Knoten wird gezeichnet.
+    for (int i = 0; i < static_cast<int>(nodes.size()); ++i) {
+        if (!nodes[i].get_active()) {
+            continue;
+        }
+        const int px = screen_x(i);
+        const int py = screen_y(i);
+        if (node_radius <= 1) {
+            draw_rect(px - 1, py - 1, 2, 2, false, node_r, node_g, node_b);
+        } else {
+            draw_circle(px, py, node_radius, false, node_r, node_g, node_b);
+        }
+    }
+
+    // 3. Lager und Kraefte hervorheben
+    //es wird eine Schleife ueber alle Knoten gemacht und fuer jeden Knoten wird geprueft, ob er aktiv ist.
+    //wenn ja, werden die Bildschirmkoordinaten berechnet und das Lager oder die Kraft wird gezeichnet.
+    for (int i = 0; i < static_cast<int>(nodes.size()); ++i) {
+        const Node& n = nodes[i];
+        if (!n.get_active()) {
+            continue;
+        }
+        const int px = screen_x(i);
+        const int py = screen_y(i);
+
+        if (n.get_support_type() != SupportType::None) {
+            draw_support_symbol(px, py, n.get_support_type());
+        }
+        if (n.getFz() > 0.0) {
+            draw_force_arrow(px, py, 34);
+        }
+    }
 }
 
 void Gui::run() {
-    
+    while (running()) {
+        if (was_pressed(KEY_SPACE)) {
+            show_deformed_ = !show_deformed_;
+        }
+
+        const int win_w = get_screen_width();
+        const int win_h = get_screen_height();
+
+        // Skalierung berechnen, damit der Balken inkl. Durchbiegung, Lager und Kraftpfeil sauber ins Fenster passt
+        const double margin_x = 90.0;
+        const double margin_top = 115.0;
+        const double margin_bottom = 115.0;
+        const double span_x = std::max(1.0, static_cast<double>(model_.get_width() - 1));
+        const double span_z = std::max(1.0, static_cast<double>(model_.get_height() - 1));
+
+        const double scale_x = (win_w - 2.0 * margin_x) / span_x;
+        const double scale_z = (win_h - margin_top - margin_bottom) / span_z;
+        const double cell_size = std::min(scale_x, scale_z);
+
+        const double offset_x = (win_w - span_x * cell_size) * 0.5;
+        const double offset_y = margin_top + ((win_h - margin_top - margin_bottom) - span_z * cell_size) * 0.5;
+
+        begin_drawing();
+
+        // Kopfzeile
+        draw_text(info_text_, 24, 18, 18, 25, 25, 25);
+        if (show_deformed_) {
+            draw_text("Ansicht: VERFORMT", 24, 44, 20, 35, 95, 165);
+        } else {
+            draw_text("Ansicht: UNVERFORMT", 24, 44, 20, 50, 50, 50);
+        }
+        draw_text("[LEERTASTE] Zwischen unverformter und verformter Lage umschalten   |   [ESC] Beenden",
+                  24, win_h - 32, 16, 80, 80, 80);
+
+        draw_beam(cell_size, offset_x, offset_y);
+
+        end_drawing();
+    }   
 }
