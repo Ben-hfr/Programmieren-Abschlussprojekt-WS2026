@@ -11,6 +11,7 @@
 // Die Federn aendern sich nie (nur aktiv/inaktiv ueber die Knoten), daher reicht das einmal.
 Optimizer::Optimizer(Model& model) : model_(model) {
     neighbors_.resize(model_.nodes().size());
+    blocked_.assign(model_.nodes().size(), false);
     for (const Spring& s : model_.springs()) {
         neighbors_[s.get_i()].push_back(s.get_j());
         neighbors_[s.get_j()].push_back(s.get_i());
@@ -25,6 +26,21 @@ void Optimizer::solve_displacements() {
     ComputeVector F = model_.build_force_vector();
     std::vector<int> fixed = model_.build_fixed_indices();
     u_ = solve(K_g, F, fixed);
+
+    // Kraeftegleichgewicht an allen freien DOFs pruefen (K_g * u = F).
+    // Hintergrund: Bei exakt singulaerer Matrix (Gelenk) setzt Eigens LDLT einen
+    // Null-Pivot auf 0 statt inf -> u bleibt dann klein, erfuellt aber K_g * u = F nicht!
+    if (u_.size() == F.size() && u_.allFinite()) {
+        ComputeVector residual = K_g * u_ - F;
+        for (int d : fixed) {
+            residual(d) = 0.0;
+        }
+        const double force_scale = std::max(1.0, F.norm());
+        equilibrium_error_ = residual.norm() / force_scale;
+    }
+    else {
+        equilibrium_error_ = 1.0;
+    }
 }
 
 void Optimizer::compute_energies() {
@@ -89,7 +105,7 @@ std::vector<int> Optimizer::find_removal_candidates() const {
     // bei gleicher Energie nach der ID.
     std::vector<std::pair<double, int>> energy_id;
     for (int id = 0; id < n_nodes; ++id) {
-        if (!nodes[id].get_active() || is_protected(id)) {
+        if (!nodes[id].get_active() || is_protected(id) || blocked_[id]) {
             continue;
         }
         energy_id.push_back(std::make_pair(nodes[id].getEnergy(), id));
@@ -259,5 +275,155 @@ bool Optimizer::has_valid_displacements() const {
     if (u_.size() == 0 || !u_.allFinite()) { //allFinite prüft auf inf oder NaN
         return false;
     }
-    return u_.cwiseAbs().maxCoeff() < max_displacement_; //cwiseAbs().maxCoeff() ergibt den groeßten Betrag aller Verschiebungen.
+    if (u_.cwiseAbs().maxCoeff() >= max_displacement_) { //cwiseAbs().maxCoeff() ergibt den groeßten Betrag aller Verschiebungen.
+        return false;
+    }
+    return equilibrium_error_ < 1e-5;
+}
+
+int Optimizer::get_mass() const {
+    int mass = 0;
+    for (const Node& n : model_.nodes()) {
+        if (n.get_active()) {
+            ++mass;
+        }
+    }
+    return mass;
+}
+
+void Optimizer::undo_last_removal() {
+    for (int id : last_removed_) {
+        model_.node(id).set_active(true);
+    }
+}
+
+
+// Prüft die eingabe
+bool Optimizer::start(double mass_fraction) {
+    if (mass_fraction <= 0.0 || mass_fraction >= 1.0) {
+        status_ = "Massenfaktor muss zwischen 0 und 1 liegen";
+        std::cerr << "Fehler: " << status_ << " (eingegeben: " << mass_fraction << ")" << std::endl;
+        finished_ = true;
+        return false;
+    }
+
+    const int initial_mass = get_mass();
+    // Soll-Masse aufrunden, damit nie mehr als gewuenscht entfernt wird
+    target_mass_ = static_cast<int>(std::ceil(mass_fraction * initial_mass));
+
+    iteration_ = 0;
+    batch_scale_ = 1.0;
+    last_removed_.clear();
+    blocked_.assign(model_.nodes().size(), false);
+    energy_history_.clear();
+    mass_history_.clear();
+
+    // Ausgangsstruktur (Iteration 0) loesen, damit Verschiebungen und Energien
+    // schon vor dem ersten Entfernungsschritt konsistent vorliegen (z. B. fuer die GUI)
+    solve_displacements();
+    if (!has_valid_displacements()) {
+        status_ = "Ausgangsstruktur ist instabil, Lager pruefen";
+        finished_ = true;
+        return false;
+    }
+    compute_energies();
+    energy_history_.push_back(total_energy_);
+    mass_history_.push_back(initial_mass);
+
+    if (initial_mass <= target_mass_) {
+        status_ = "Soll-Masse bereits erreicht";
+        finished_ = true;
+        return true;
+    }
+
+    finished_ = false;
+    status_ = "Optimierung bereit";
+    return true;
+}
+// wichtig! am ende jedes aufrufes von Step ist die sturkur stabil
+// gut für GUI damit werden nur stabile zustände gezeichnet 
+void Optimizer::step() {
+    if (finished_) {
+        return;
+    }
+
+    const int nodes_to_remove = get_mass() - target_mass_;
+    if (nodes_to_remove <= 0) {
+        status_ = "Soll-Masse erreicht";
+        finished_ = true;
+        return;
+    }
+
+    // Kandidaten entfernen und sofort pruefen, ob die neue Struktur stabil loesbar ist.
+    // Falls ein Gelenk entsteht, wird die Charge zurueckgenommen und kleiner wiederholt.
+    bool had_rollback = false;
+    while (true) {
+        const std::vector<int> candidates = find_removal_candidates();
+        int count = static_cast<int>(compute_removal_count(iteration_, nodes_to_remove) * batch_scale_);
+        if (count < 1) {
+            count = 1;
+        }
+
+        last_removed_ = remove_nodes(candidates, count);
+        if (last_removed_.empty()) {
+            // Nach eventuellen Fehlversuchen gueltige Verschiebungen wiederherstellen
+            solve_displacements();
+            compute_energies();
+            status_ = "Keine entfernbaren Knoten mehr, Soll-Masse nicht erreichbar";
+            finished_ = true;
+            return;
+        }
+
+        solve_displacements();
+        if (has_valid_displacements()) {
+            if (!had_rollback && batch_scale_ < 1.0) {
+                batch_scale_ = std::min(1.0, batch_scale_ * 2.0);
+            }
+            break;
+        }
+
+        // Gelenk erkannt: letzte Charge rueckgaengig machen.
+        // Die Knotenenergien im Model stammen noch aus dem letzten gueltigen Stand.
+        had_rollback = true;
+        undo_last_removal();
+        if (last_removed_.size() == 1) {
+            blocked_[last_removed_[0]] = true; // einzelner Knoten erzeugt Gelenk, dann dauerhaft sperren
+        }
+        else {
+            batch_scale_ *= 0.5; // naechster Versuch mit halb so vielen Knoten
+        }
+        last_removed_.clear();
+    }
+
+    // Energien passend zur neuen Struktur aktualisieren und Verlauf speichern
+    compute_energies();
+    ++iteration_;
+    const int current_mass = get_mass();
+    energy_history_.push_back(total_energy_);
+    mass_history_.push_back(current_mass);
+
+    if (current_mass <= target_mass_) {
+        status_ = "Soll-Masse erreicht";
+        finished_ = true;
+    }
+    else if (had_rollback) {
+        status_ = "Gelenk abgefangen, kleinere Charge entfernt";
+    }
+    else {
+        status_ = "Optimierung laeuft";
+    }
+}
+
+void Optimizer::run(double mass_fraction) {
+    if (!start(mass_fraction)) {
+        return;
+    }
+    std::cout << "  Start (Iteration 0): Masse " << get_mass()
+              << " kg, Soll " << target_mass_ << " kg, Energie " << total_energy_ << " J" << std::endl;
+
+    while (!finished_) {
+        step();
+        std::cout << "  Iteration " << iteration_ << ": Masse " << get_mass()
+                  << " kg, Energie " << total_energy_ << " J (" << status_ << ")" << std::endl;
+    }
 }

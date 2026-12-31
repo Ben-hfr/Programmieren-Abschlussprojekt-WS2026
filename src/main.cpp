@@ -1,3 +1,4 @@
+#include <chrono>
 #include <iomanip>
 #include <iostream>
 #include <string>
@@ -216,11 +217,82 @@ void test_integrity() {
               << std::endl;
 }
 
+// Struktur als ASCII-Gitter ausgeben:
+//   F = Kraftangriffspunkt, S = Lager, # = aktiver Knoten, . = entfernt
+void print_ascii_structure(const Model& model) {
+    for (int row = 0; row < model.get_height(); ++row) {
+        std::cout << "  ";
+        for (int col = 0; col < model.get_width(); ++col) {
+            const Node& n = model.node_at(col, row);
+            if (!n.get_active()) {
+                std::cout << '.';
+            }
+            else if (n.getFx() != 0.0 || n.getFz() != 0.0) {
+                std::cout << 'F';
+            }
+            else if (n.get_support_type() != SupportType::None) {
+                std::cout << 'S';
+            }
+            else {
+                std::cout << '#';
+            }
+        }
+        std::cout << std::endl;
+    }
+}
+
+// Halber MBB-Balken (Symmetrie am linken Rand):
+//   linker Rand (col = 0):          Roller_z (ux = 0, uz frei)
+//   rechts unten (width-1,height-1): Roller_x (uz = 0, ux frei)
+//   links oben (0, 0):              Kraft Fz = 1 N nach unten (+z)
+Model make_half_mbb(int width, int height) {
+    Model model(width, height);
+    for (int row = 0; row < height; ++row) {
+        model.node_at(0, row).set_support(SupportType::Roller_z);
+    }
+    model.node_at(width - 1, height - 1).set_support(SupportType::Roller_x);
+    model.node_at(0, 0).set_force(0.0, 1.0);
+    return model;
+}
+
+// Test 6: Kompletter Optimierungslauf (Eingabepruefung, Gelenk-Ruecknahme und MBB-Balken 60x20)
+void test_mbb_optimization() {
+    std::cout << "--- Test 6a: Eingabepruefung & Gelenk-Ruecknahme (4x2) ---" << std::endl;
+    Model small = make_cantilever(4, 2);
+    Optimizer small_opt(small);
+    std::cout << "  start(1.5) akzeptiert: " << yes_no(small_opt.start(1.5)) << " (erwartet nein)" << std::endl;
+
+    // 4x2 auf 50 % Masse: nicht alle 4 Knoten sind ohne Gelenk entfernbar -> muss stabil stoppen
+    small_opt.run(0.5);
+    std::cout << "  Endzustand gueltig: " << yes_no(small_opt.has_valid_displacements()) << std::endl;
+    print_ascii_structure(small);
+    std::cout << std::endl;
+
+    std::cout << "--- Test 6b: Halber MBB-Balken (60x20, Soll-Masse 50 %) ---" << std::endl;
+    Model mbb = make_half_mbb(60, 20);
+    Optimizer mbb_opt(mbb);
+
+    const auto t0 = std::chrono::steady_clock::now();
+    mbb_opt.run(0.5);
+    const auto t1 = std::chrono::steady_clock::now();
+    const double seconds = std::chrono::duration<double>(t1 - t0).count();
+
+    std::cout << std::endl << "  Optimierte MBB-Struktur (60x20):" << std::endl;
+    print_ascii_structure(mbb);
+    std::cout << "  Iterationen: " << mbb_opt.get_iteration()
+              << " | Masse: " << mbb_opt.get_mass() << " / " << mbb_opt.get_target_mass() << " kg"
+              << " | Energie: " << mbb_opt.get_total_energy() << " J"
+              << " | max |u|: " << mbb_opt.get_displacements().cwiseAbs().maxCoeff() << " m"
+              << " | Laufzeit: " << std::fixed << std::setprecision(2) << seconds << " s" << std::endl;
+    std::cout.unsetf(std::ios::fixed);
+}
+
 int main() {
     test_single_spring();
     test_cantilever();
     test_energies();
     test_candidates();
     test_integrity();
+    test_mbb_optimization();
     return 0;
 }
