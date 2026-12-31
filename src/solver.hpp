@@ -10,11 +10,16 @@
 using ComputeMatrix = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
 using ComputeVector = Eigen::VectorXd;
 
+class Model;
+
 ComputeMatrix kronecker_prod(const ComputeMatrix& K, const ComputeMatrix& O);
 
 ComputeVector solve(ComputeMatrix K, ComputeVector force, const std::vector<int>& u_fixed_idx, double eps = 1e-9);
 
-void test_case_horizontal();
-void test_case_diagonal();
+// Loest K_g * u = F fuer ein Model mit duennbesetzter Matrix (Eigen::SparseMatrix + SimplicialLDLT).
+//simplicialLDLT ist ein Cholesky-Faktorisation-Algorithmus fuer Sparse-Matrizen. er löst das Gleichungssystem effizient, wenn die Matrix positiv definit ist.
+//speichert nur die nicht-null Elemente der Steifigkeitsmatrix, die durch die aktiven Federn im Modell erzeugt werden.
+// Fuer groessere Gitter deutlich schneller und speichersparender als solve().
+ComputeVector solve_model_sparse(const Model& model, double eps = 1e-9);
 
 #endif  // SOLVER_HPP
