@@ -14,10 +14,30 @@
 #include "mcigraph.hpp"
 #undef Model
 
-namespace {
+Gui::Gui(const Model& model, const ComputeVector& displacements)
+    : model_(model), displacements_(displacements) {
+    // Maximale Verschiebung bestimmen, um die Durchbiegung gut sichtbar zu skalieren
+    const int n_nodes = static_cast<int>(model_.nodes().size());
+    for (int i = 0; i < n_nodes; ++i) {
+        const double ux = displacements_(2 * i);
+        const double uz = displacements_(2 * i + 1);
+        max_disp_ = std::max(max_disp_, std::hypot(ux, uz));
+    }
 
-// Zeichnet einen einfachen Pfeil nach unten fuer Kraftangriffspunkte
-void draw_force_arrow(int x, int y, int length) {
+    const double target_sag_cells = 0.14 * static_cast<double>(model_.get_height());
+    disp_scale_ = (max_disp_ > 1e-12) ? (target_sag_cells / max_disp_) : 1.0;
+
+    std::ostringstream info_stream;
+    info_stream << std::fixed << std::setprecision(2)
+                << "Balken " << model_.get_width() << "x" << model_.get_height()
+                << " | Knoten: " << n_nodes
+                << " | Federn: " << model_.springs().size()
+                << " | max |u| = " << max_disp_
+                << " (Skalierung x" << disp_scale_ << ")";
+    info_text_ = info_stream.str();
+}
+
+void Gui::draw_force_arrow(int x, int y, int length) const {
     // Schaft (etwas dicker durch 3 parallele Linien)
     draw_line(x - 1, y - length, x - 1, y, 210, 40, 40);
     draw_line(x,     y - length, x,     y, 210, 40, 40);
@@ -27,8 +47,7 @@ void draw_force_arrow(int x, int y, int length) {
     draw_line(x, y, x + 7, y - 10, 210, 40, 40);
 }
 
-// Zeichnet ein Symbol fuer Festlager / Loslager
-void draw_support_symbol(int x, int y, SupportType type) {
+void Gui::draw_support_symbol(int x, int y, SupportType type) const {
     if (type == SupportType::Fixed) {
         draw_line(x, y, x - 11, y + 16, 20, 140, 60);
         draw_line(x, y, x + 11, y + 16, 20, 140, 60);
@@ -51,42 +70,36 @@ void draw_support_symbol(int x, int y, SupportType type) {
     }
 }
 
-void draw_beam(const Model& model,
-               const ComputeVector& displacements,
-               bool deformed,
-               double disp_scale,
-               double cell_size,
-               double offset_x,
-               double offset_y) {
-    const auto& nodes = model.nodes();
-    const auto& springs = model.springs();
-    const double active_scale = deformed ? disp_scale : 0.0;
+void Gui::draw_beam(double cell_size, double offset_x, double offset_y) const {
+    const auto& nodes = model_.nodes();
+    const auto& springs = model_.springs();
+    const double active_scale = show_deformed_ ? disp_scale_ : 0.0;
 
     auto screen_x = [&](int idx) -> int {
-        const double ux = displacements(2 * idx);
+        const double ux = displacements_(2 * idx);
         return static_cast<int>(std::lround(offset_x + (nodes[idx].getX() + active_scale * ux) * cell_size));
     };
     auto screen_y = [&](int idx) -> int {
-        const double uz = displacements(2 * idx + 1);
+        const double uz = displacements_(2 * idx + 1);
         return static_cast<int>(std::lround(offset_y + (nodes[idx].getZ() + active_scale * uz) * cell_size));
     };
 
     // Im verformten Modus eine dezente Referenz-Umrisslinie der Ausgangslage zeichnen
-    if (deformed) {
+    if (show_deformed_) {
         const int rx = static_cast<int>(std::lround(offset_x));
         const int ry = static_cast<int>(std::lround(offset_y));
-        const int rw = static_cast<int>(std::lround((model.get_width() - 1) * cell_size));
-        const int rh = static_cast<int>(std::lround((model.get_height() - 1) * cell_size));
+        const int rw = static_cast<int>(std::lround((model_.get_width() - 1) * cell_size));
+        const int rh = static_cast<int>(std::lround((model_.get_height() - 1) * cell_size));
         draw_rect(rx, ry, rw, rh, true, 185, 190, 200);
     }
 
     // 1. Alle aktiven Federn als Linien zeichnen
-    const int spring_r = deformed ? 35 : 65;
-    const int spring_g = deformed ? 95 : 75;
-    const int spring_b = deformed ? 165 : 90;
+    const int spring_r = show_deformed_ ? 35 : 65;
+    const int spring_g = show_deformed_ ? 95 : 75;
+    const int spring_b = show_deformed_ ? 165 : 90;
 
     for (const Spring& s : springs) {
-        if (!model.is_spring_active(s)) {
+        if (!model_.is_spring_active(s)) {
             continue;
         }
         const int i = s.get_i();
@@ -95,9 +108,9 @@ void draw_beam(const Model& model,
     }
 
     // 2. Alle aktiven Massenpunkte zeichnen (Groesse passt sich an den Gitterabstand an)
-    const int node_r = deformed ? 15 : 25;
-    const int node_g = deformed ? 45 : 30;
-    const int node_b = deformed ? 95 : 40;
+    const int node_r = show_deformed_ ? 15 : 25;
+    const int node_g = show_deformed_ ? 45 : 30;
+    const int node_b = show_deformed_ ? 95 : 40;
     const int node_radius = std::clamp(static_cast<int>(std::lround(cell_size * 0.12)), 1, 5);
 
     for (int i = 0; i < static_cast<int>(nodes.size()); ++i) {
@@ -131,37 +144,12 @@ void draw_beam(const Model& model,
     }
 }
 
-}  // namespace
-
-void run_gui(const Model& model, const ComputeVector& displacements) {
-    bool show_deformed = false;
-
-    // Maximale Verschiebung bestimmen, um die Durchbiegung gut sichtbar zu skalieren
-    double max_disp = 0.0;
-    const int n_nodes = static_cast<int>(model.nodes().size());
-    for (int i = 0; i < n_nodes; ++i) {
-        const double ux = displacements(2 * i);
-        const double uz = displacements(2 * i + 1);
-        max_disp = std::max(max_disp, std::hypot(ux, uz));
-    }
-
-    const double target_sag_cells = 0.14 * static_cast<double>(model.get_height());
-    const double disp_scale = (max_disp > 1e-12) ? (target_sag_cells / max_disp) : 1.0;
-
-    std::ostringstream info_stream;
-    info_stream << std::fixed << std::setprecision(2)
-                << "Balken " << model.get_width() << "x" << model.get_height()
-                << " | Knoten: " << n_nodes
-                << " | Federn: " << model.springs().size()
-                << " | max |u| = " << max_disp
-                << " (Skalierung x" << disp_scale << ")";
-    const std::string info_text = info_stream.str();
-
-    std::cout << info_text << std::endl;
+void Gui::run() {
+    std::cout << info_text_ << std::endl;
 
     while (running()) {
         if (was_pressed(KEY_SPACE) || was_pressed(KEY_D)) {
-            show_deformed = !show_deformed;
+            show_deformed_ = !show_deformed_;
         }
 
         const int win_w = get_screen_width();
@@ -171,8 +159,8 @@ void run_gui(const Model& model, const ComputeVector& displacements) {
         const double margin_x = 90.0;
         const double margin_top = 115.0;
         const double margin_bottom = 115.0;
-        const double span_x = std::max(1.0, static_cast<double>(model.get_width() - 1));
-        const double span_z = std::max(1.0, static_cast<double>(model.get_height() - 1));
+        const double span_x = std::max(1.0, static_cast<double>(model_.get_width() - 1));
+        const double span_z = std::max(1.0, static_cast<double>(model_.get_height() - 1));
 
         const double scale_x = (win_w - 2.0 * margin_x) / span_x;
         const double scale_z = (win_h - margin_top - margin_bottom) / span_z;
@@ -184,8 +172,8 @@ void run_gui(const Model& model, const ComputeVector& displacements) {
         begin_drawing();
 
         // Kopfzeile
-        draw_text(info_text, 24, 18, 18, 25, 25, 25);
-        if (show_deformed) {
+        draw_text(info_text_, 24, 18, 18, 25, 25, 25);
+        if (show_deformed_) {
             draw_text("Ansicht: VERFORMT", 24, 44, 20, 35, 95, 165);
         } else {
             draw_text("Ansicht: UNVERFORMT", 24, 44, 20, 50, 50, 50);
@@ -193,7 +181,7 @@ void run_gui(const Model& model, const ComputeVector& displacements) {
         draw_text("[LEERTASTE / D] Zwischen unverformter und verformter Lage umschalten   |   [ESC] Beenden",
                   24, win_h - 32, 16, 80, 80, 80);
 
-        draw_beam(model, displacements, show_deformed, disp_scale, cell_size, offset_x, offset_y);
+        draw_beam(cell_size, offset_x, offset_y);
 
         end_drawing();
     }

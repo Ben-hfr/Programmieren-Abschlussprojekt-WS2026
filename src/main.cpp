@@ -19,6 +19,7 @@ int main() {
     std::cout << "Berechne Verformung fuer " << width << "x" << height << "-Balken..." << std::endl;
     const ComputeVector displacements = solve_model_sparse(model);
 
-    run_gui(model, displacements);
+    Gui gui(model, displacements);
+    gui.run();
     return 0;
 }
