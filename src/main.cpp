@@ -2,7 +2,7 @@
 
 #include "gui.hpp"
 #include "model.hpp"
-#include "solver.hpp"
+using namespace std;
 
 int main() {
     // Bei Programmstart automatisch einen Balken aus 30x10 Massenpunkten erzeugen
@@ -16,10 +16,9 @@ int main() {
     model.node_at(width - 1, height - 1).set_support(SupportType::Roller_x);
     model.node_at(width / 2, 0).set_force(0.0, 10.0);
 
-    std::cout << "Berechne Verformung fuer " << width << "x" << height << "-Balken..." << std::endl;
-    const ComputeVector displacements = solve_model_sparse(model);
+    cout << "Berechne Verformung fuer " << width << "x" << height << "-Balken..." << endl;
+    //const ComputeVector displacements = solve_model_sparse(model);
 
-    Gui gui(model, displacements);
-    gui.run();
+    //run_gui(model, displacements);
     return 0;
 }
