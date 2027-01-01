@@ -14,6 +14,7 @@ public:
     void run();
 
 private:
+    void update_display_info();
     void draw_force_arrow(int x, int y, int length) const;
     void draw_support_symbol(int x, int y, SupportType type) const;
     void draw_beam(double cell_size, double offset_x, double offset_y) const;

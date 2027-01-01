@@ -17,12 +17,32 @@
 // Konstruktor der Gui-Klasse, der das Model und die Verschiebungen initialisiert.
 Gui::Gui(const Model& model, const ComputeVector& displacements)
     : model_(model), displacements_(displacements) {
-    // Maximale Verschiebung bestimmen, um die Durchbiegung gut sichtbar zu skalieren
+    update_display_info();
+}
+
+// Berechnet maximale Verschiebung, Darstellungs-Skalierung und Kopfzeilen-Text neu
+void Gui::update_display_info() {
+    max_disp_ = 0.0;
+    int active_nodes = 0;
     const int n_nodes = static_cast<int>(model_.nodes().size());
+
     for (int i = 0; i < n_nodes; ++i) {
-        const double ux = displacements_(2 * i);
-        const double uz = displacements_(2 * i + 1);
-        max_disp_ = std::max(max_disp_, std::hypot(ux, uz));
+        if (!model_.nodes()[i].get_active()) {
+            continue;
+        }
+        ++active_nodes;
+        if (2 * i + 1 < displacements_.size()) {
+            const double ux = displacements_(2 * i);
+            const double uz = displacements_(2 * i + 1);
+            max_disp_ = std::max(max_disp_, std::hypot(ux, uz));
+        }
+    }
+
+    int active_springs = 0;
+    for (const Spring& s : model_.springs()) {
+        if (model_.is_spring_active(s)) {
+            ++active_springs;
+        }
     }
 
     const double target_sag_cells = 0.14 * static_cast<double>(model_.get_height());
@@ -31,8 +51,8 @@ Gui::Gui(const Model& model, const ComputeVector& displacements)
     std::ostringstream info_stream;
     info_stream << std::fixed << std::setprecision(2)
                 << "Balken " << model_.get_width() << "x" << model_.get_height()
-                << " | Knoten: " << n_nodes
-                << " | Federn: " << model_.springs().size()
+                << " | Knoten: " << active_nodes << "/" << n_nodes
+                << " | Federn: " << active_springs
                 << " | max |u| = " << max_disp_
                 << " (Skalierung x" << disp_scale_ << ")";
     info_text_ = info_stream.str();
