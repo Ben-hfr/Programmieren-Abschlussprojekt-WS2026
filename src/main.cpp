@@ -6,9 +6,10 @@
 #include "tests.hpp"
 
 int main() {
-    // Bei Programmstart automatisch einen Balken aus 30x10 Massenpunkten erzeugen
-    const int width = 30;
-    const int height = 10;
+    // Voller MBB-Balken mit ungerader Knotenbreite (61 Knoten = 60 Felder),
+    // damit die Kraft bei width / 2 = 30 exakt auf der Symmetrieachse sitzt.
+    const int width = 61;
+    const int height = 15;
     Model model(width, height);
 
     // Klassischer Einfeld-Balken (MBB-artig):
