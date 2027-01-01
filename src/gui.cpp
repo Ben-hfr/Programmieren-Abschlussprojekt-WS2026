@@ -14,14 +14,15 @@
 #include "mcigraph.hpp"
 #undef Model
 
-// Konstruktor der Gui-Klasse, der das Model und die Verschiebungen initialisiert.
-Gui::Gui(const Model& model, const ComputeVector& displacements)
-    : model_(model), displacements_(displacements) {
+// Konstruktor der Gui-Klasse, der Referenzen auf Model und Optimizer speichert.
+Gui::Gui(Model& model, Optimizer& optimizer)
+    : model_(model), optimizer_(optimizer) {
     update_display_info();
 }
 
 // Berechnet maximale Verschiebung, Darstellungs-Skalierung und Kopfzeilen-Text neu
 void Gui::update_display_info() {
+    const ComputeVector& displacements = optimizer_.get_displacements();
     max_disp_ = 0.0;
     int active_nodes = 0;
     const int n_nodes = static_cast<int>(model_.nodes().size());
@@ -31,9 +32,9 @@ void Gui::update_display_info() {
             continue;
         }
         ++active_nodes;
-        if (2 * i + 1 < displacements_.size()) {
-            const double ux = displacements_(2 * i);
-            const double uz = displacements_(2 * i + 1);
+        if (2 * i + 1 < displacements.size()) {
+            const double ux = displacements(2 * i);
+            const double uz = displacements(2 * i + 1);
             max_disp_ = std::max(max_disp_, std::hypot(ux, uz));
         }
     }
@@ -95,15 +96,16 @@ void Gui::draw_beam(double cell_size, double offset_x, double offset_y) const {
     // Hilfsfunktionen, um die Bildschirmkoordinaten eines Knotens zu berechnen
     const auto& nodes = model_.nodes();
     const auto& springs = model_.springs();
+    const ComputeVector& displacements = optimizer_.get_displacements();
     const double active_scale = show_deformed_ ? disp_scale_ : 0.0;
     // Lambda-Funktionen, um die Bildschirmkoordinaten eines Knotens zu berechnen
     // Diese verwenden die aktuellen Verschiebungen, um die verformte Position zu berechnen
     auto screen_x = [&](int idx) -> int {
-        const double ux = displacements_(2 * idx);
+        const double ux = (2 * idx < displacements.size()) ? displacements(2 * idx) : 0.0;
         return static_cast<int>(std::lround(offset_x + (nodes[idx].getX() + active_scale * ux) * cell_size));
     };
     auto screen_y = [&](int idx) -> int {
-        const double uz = displacements_(2 * idx + 1);
+        const double uz = (2 * idx + 1 < displacements.size()) ? displacements(2 * idx + 1) : 0.0;
         return static_cast<int>(std::lround(offset_y + (nodes[idx].getZ() + active_scale * uz) * cell_size));
     };
 

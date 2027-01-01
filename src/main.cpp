@@ -2,7 +2,7 @@
 
 #include "gui.hpp"
 #include "model.hpp"
-#include "solver.hpp"
+#include "optimizer.hpp"
 #include "tests.hpp"
 
 int main() {
@@ -17,10 +17,11 @@ int main() {
     model.node_at(width - 1, height - 1).set_support(SupportType::Roller_x);
     model.node_at(width / 2, 0).set_force(0.0, 10.0);
 
-    std::cout << "Berechne Verformung fuer " << width << "x" << height << "-Balken..." << std::endl;
-    const ComputeVector displacements = solve_model_sparse(model);
+    std::cout << "Initialisiere Optimierung fuer " << width << "x" << height << "-Balken..." << std::endl;
+    Optimizer optimizer(model);
+    optimizer.start(0.5);
 
-    Gui gui(model, displacements);
+    Gui gui(model, optimizer);
     gui.run();
 
     run_all_tests();
