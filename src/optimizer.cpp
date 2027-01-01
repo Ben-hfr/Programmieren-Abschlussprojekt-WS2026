@@ -18,20 +18,35 @@ Optimizer::Optimizer(Model& model) : model_(model) {
     }
 }
 
-// Setzt die schritte zusammen und löst diese
-// Zwischenergebenis wird in u_ gespeichert für compute_energies
-// u_ kann später für GUI genutzt werden
+// Loest K_g * u = F mit dem schnellen Sparse-Solver und prueft danach das Kraeftegleichgewicht.
+// Zwischenergebnis wird in u_ gespeichert fuer compute_energies und die GUI.
 void Optimizer::solve_displacements() {
-    ComputeMatrix K_g = model_.assemble_global_stiffness();
-    ComputeVector F = model_.build_force_vector();
-    std::vector<int> fixed = model_.build_fixed_indices();
-    u_ = solve(K_g, F, fixed);
+    u_ = solve_model_sparse(model_);
 
-    // Kraeftegleichgewicht an allen freien DOFs pruefen (K_g * u = F).
-    // Hintergrund: Bei exakt singulaerer Matrix (Gelenk) setzt Eigens LDLT einen
-    // Null-Pivot auf 0 statt inf -> u bleibt dann klein, erfuellt aber K_g * u = F nicht!
+    const ComputeVector F = model_.build_force_vector();
+    const std::vector<int> fixed = model_.build_fixed_indices();
+
+    // Kraeftegleichgewicht an allen freien DOFs direkt ueber die Federkraefte pruefen (K_g * u = F),
+    // ohne die grosse dichte 2N x 2N Matrix aufzubauen.
     if (u_.size() == F.size() && u_.allFinite()) {
-        ComputeVector residual = K_g * u_ - F;
+        ComputeVector internal_forces = ComputeVector::Zero(F.size());
+        for (const Spring& s : model_.springs()) {
+            if (!model_.is_spring_active(s)) {
+                continue;
+            }
+            const int i = s.get_i();
+            const int j = s.get_j();
+            ComputeVector u_e(4);
+            u_e << u_(2 * i), u_(2 * i + 1), u_(2 * j), u_(2 * j + 1);
+
+            const ComputeVector f_e = model_.element_stiffness(s) * u_e;
+            internal_forces(2 * i)     += f_e(0);
+            internal_forces(2 * i + 1) += f_e(1);
+            internal_forces(2 * j)     += f_e(2);
+            internal_forces(2 * j + 1) += f_e(3);
+        }
+
+        ComputeVector residual = internal_forces - F;
         for (int d : fixed) {
             residual(d) = 0.0;
         }
@@ -397,6 +412,44 @@ bool Optimizer::has_valid_displacements() const {
     }
     return equilibrium_error_ < 1e-5;
 }
+// loest problem mit freien armen, welche umklappen konnten 
+bool Optimizer::has_folding_mechanism(double prev_energy, int prev_mass, int removed_count) const {
+    const std::vector<Node>& nodes = model_.nodes();
+    const int n_nodes = static_cast<int>(nodes.size());
+
+    double max_node_disp = 0.0;
+    double max_load_disp = 0.0;
+
+    for (int id = 0; id < n_nodes; ++id) {
+        if (!nodes[id].get_active()) {
+            continue;
+        }
+        const double disp = std::hypot(u_(2 * id), u_(2 * id + 1));
+        max_node_disp = std::max(max_node_disp, disp);
+        if (nodes[id].getFx() != 0.0 || nodes[id].getFz() != 0.0) {
+            max_load_disp = std::max(max_load_disp, disp);
+        }
+    }
+
+    // 1. Wenn unbelastete innere Stabelemente deutlich weiter ausschlagen als die Lastknoten,
+    //    klappt im Inneren eine Gelenkkette seitlich oder nach oben weg.
+    if (max_load_disp > 1e-12 && max_node_disp > 1.45 * max_load_disp) {
+        return true;
+    }
+
+    // 2. Sprunghafter Anstieg der Gesamtenergie (1/2 * F^T * u) in einem einzigen Schritt
+    //    deutet auf einen durchtrennten Hauptlastpfad oder ein Fast-Gelenk hin.
+    if (prev_energy > 1e-12 && prev_mass > 0) {
+        const double new_energy = 0.5 * model_.build_force_vector().dot(u_);
+        const double mass_ratio = static_cast<double>(removed_count) / static_cast<double>(prev_mass);
+        const double max_allowed_factor = 1.0 + std::max(0.35, 4.0 * mass_ratio);
+        if (new_energy > prev_energy * max_allowed_factor) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 int Optimizer::get_mass() const {
     int mass = 0;
@@ -464,7 +517,9 @@ void Optimizer::step() {
         return;
     }
 
-    const int nodes_to_remove = get_mass() - target_mass_;
+    const int prev_mass = get_mass();
+    const double prev_energy = total_energy_;
+    const int nodes_to_remove = prev_mass - target_mass_;
     if (nodes_to_remove <= 0) {
         status_ = "Soll-Masse erreicht";
         finished_ = true;
@@ -493,7 +548,8 @@ void Optimizer::step() {
         }
 
         solve_displacements();
-        if (has_valid_displacements()) {
+        const int removed_count = static_cast<int>(last_removed_.size());
+        if (has_valid_displacements() && !has_folding_mechanism(prev_energy, prev_mass, removed_count)) {
             if (!had_rollback && batch_scale_ < 1.0) {
                 batch_scale_ = std::min(1.0, batch_scale_ * 2.0);
             }
@@ -508,7 +564,8 @@ void Optimizer::step() {
             blocked_[last_removed_[0]] = true; // einzelner Knoten erzeugt Gelenk, dann dauerhaft sperren
         }
         else {
-            batch_scale_ *= 0.5; // naechster Versuch mit halb so vielen Knoten
+            const double min_scale = 1.0 / std::max(1.0, static_cast<double>(model_.nodes().size()));
+            batch_scale_ = std::max(min_scale, batch_scale_ * 0.5); // naechster Versuch mit halb so vielen Knoten
         }
         last_removed_.clear();
     }

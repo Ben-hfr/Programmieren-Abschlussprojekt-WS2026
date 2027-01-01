@@ -83,6 +83,10 @@ private:
     // Die echten physikalischen Energien [J] im Model bleiben dabei unveraendert.
     std::vector<double> compute_filtered_energies() const;
 
+    // Prueft in step(), ob durch die letzte Entfernung ein lokales Klappgelenk / Fast-Mechanismus
+    // entstanden ist (unbelastete Stabelemente schlagen aus oder Nachgiebigkeit springt extrem).
+    bool has_folding_mechanism(double prev_energy, int prev_mass, int removed_count) const;
+
     // Zuletzt entfernte Knoten wieder aktivieren (nach erkanntem Gelenk)
     void undo_last_removal();
 
