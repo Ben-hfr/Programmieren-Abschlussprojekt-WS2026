@@ -231,6 +231,48 @@ bool Optimizer::has_two_independent_springs(int id, int removed_id) const {
     return false;
 }
 
+bool Optimizer::are_neighbors(int a, int b) const {
+    for (int nb : neighbors_[a]) {
+        if (nb == b) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Prueft, ob nach dem Entfernen von removed_id jede aktive Feder im Umfeld noch
+// zu mindestens einem aktiven Dreieck gehoert (verhindert Schachbrett-Scherengitter und lose Ketten).
+bool Optimizer::springs_stay_triangulated(int removed_id) const {
+    const std::vector<Node>& nodes = model_.nodes();
+
+    for (int u : neighbors_[removed_id]) {
+        if (u == removed_id || !nodes[u].get_active()) {
+            continue;
+        }
+        for (int v : neighbors_[u]) {
+            if (v == removed_id || !nodes[v].get_active()) {
+                continue;
+            }
+
+            // Gemeinsamen aktiven Nachbarn w suchen, sodass (u, v, w) ein Dreieck bildet
+            bool has_triangle = false;
+            for (int w : neighbors_[u]) {
+                if (w == removed_id || w == v || !nodes[w].get_active()) {
+                    continue;
+                }
+                if (are_neighbors(v, w)) {
+                    has_triangle = true;
+                    break;
+                }
+            }
+            if (!has_triangle) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
     // fuehrt den stabilitäts check für die nachbarn aus 
     // 
 bool Optimizer::neighbors_stay_stable(int removed_id) const {
@@ -244,7 +286,7 @@ bool Optimizer::neighbors_stay_stable(int removed_id) const {
             return false;
         }
     }
-    return true;
+    return springs_stay_triangulated(removed_id);
 }
 
 bool Optimizer::can_remove(int id) const {

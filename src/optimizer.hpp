@@ -72,9 +72,11 @@ private:
     bool is_connected_without(int removed_id) const;
 
     // true, wenn jeder aktive Nachbar von removed_id (ausser Festlagern) danach noch
-    // mindestens zwei nicht parallele Federn hat
+    // mindestens zwei nicht parallele Federn hat und alle Federn im Umfeld Teil eines Dreiecks bleiben
     bool neighbors_stay_stable(int removed_id) const;
     bool has_two_independent_springs(int id, int removed_id) const;
+    bool are_neighbors(int a, int b) const;
+    bool springs_stay_triangulated(int removed_id) const;
 
     // Zuletzt entfernte Knoten wieder aktivieren (nach erkanntem Gelenk)
     void undo_last_removal();
