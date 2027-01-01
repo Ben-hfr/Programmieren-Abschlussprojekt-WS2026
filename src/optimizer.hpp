@@ -34,8 +34,9 @@ public:
     bool can_remove(int id) const;
 
     // Geht die Kandidatenliste der Reihe nach durch und deaktiviert bis zu max_count
-    // Knoten, die die Integritaetspruefung bestehen. Rueckgabe: entfernte Knoten-IDs
-    std::vector<int> remove_nodes(const std::vector<int>& candidates, int max_count);
+    // Knoten, die die Integritaetspruefung bestehen. Falls max_with_ties > max_count,
+    // werden symmetrische Partner mit exakt gleicher Filterenergie noch mitgenommen.
+    std::vector<int> remove_nodes(const std::vector<int>& candidates, int max_count, int max_with_ties = -1);
 
     // Sicherheitsnetz gegen Gelenke/Mechanismen: false, wenn u nicht endlich,
     // unplausibel gross oder das Kraeftegleichgewicht K_g * u = F verletzt ist
@@ -78,6 +79,10 @@ private:
     bool are_neighbors(int a, int b) const;
     bool springs_stay_triangulated(int removed_id) const;
 
+    // Raeumlich geglaettete Knotenenergien (Kegel-Filter) gegen Schachbrettmuster/Ausfransen.
+    // Die echten physikalischen Energien [J] im Model bleiben dabei unveraendert.
+    std::vector<double> compute_filtered_energies() const;
+
     // Zuletzt entfernte Knoten wieder aktivieren (nach erkanntem Gelenk)
     void undo_last_removal();
 
@@ -89,6 +94,7 @@ private:
 
     double removal_fraction_ = 0.02; // max. Anteil aller Knoten, der pro Iteration entfernt wird
     int ramp_iterations_ = 5;        // Iterationen, bis dieser Maximalwert erreicht ist
+    double filter_radius_ = 2.0;     // Radius [Gitterzellen] fuer den Kegel-Nachbarschaftsfilter
     double max_displacement_ = 1e6;  // ab dieser Verschiebung [m] gilt die Struktur als Mechanismus
 
     // Zustand der laufenden Optimierung

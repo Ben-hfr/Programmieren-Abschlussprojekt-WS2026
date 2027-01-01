@@ -96,19 +96,80 @@ bool Optimizer::is_protected(int id) const {
     return has_support || has_force;
 }
 
+// Kegel-Filter ueber einen kleinen Nachbarschaftsradius (Standard gegen Schachbrettmuster).
+// Inaktive Gitterplaetze zaehlen mit Energie 0.0 in die Gewichtung, damit bestehende Loecher
+// glatt wachsen statt ausgefranste 1-Knoten-Faeden stehen zu lassen.
+std::vector<double> Optimizer::compute_filtered_energies() const {
+    const int width = model_.get_width();
+    const int height = model_.get_height();
+    const int n_nodes = width * height;
+
+    std::vector<double> raw(n_nodes, 0.0);
+    for (int id = 0; id < n_nodes; ++id) {
+        if (model_.node(id).get_active()) {
+            raw[id] = model_.node(id).getEnergy();
+        }
+    }
+
+    // Bei sehr kleinen Testgittern (z. B. 5x3) wuerde der Filter Ober- und Untergurt
+    // vermischen -> dort ungefilterte Knotenenergien verwenden.
+    if (width < 6 || height < 6 || filter_radius_ <= 1.0) {
+        return raw;
+    }
+
+    std::vector<double> filtered(n_nodes, 0.0);
+    const int max_offset = static_cast<int>(std::ceil(filter_radius_));
+
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col < width; ++col) {
+            const int id = model_.node_index(col, row);
+            if (!model_.node(id).get_active()) {
+                continue;
+            }
+
+            double weighted_sum = 0.0;
+            double weight_total = 0.0;
+
+            for (int dr = -max_offset; dr <= max_offset; ++dr) {
+                const int nr = row + dr;
+                if (nr < 0 || nr >= height) {
+                    continue;
+                }
+                for (int dc = -max_offset; dc <= max_offset; ++dc) {
+                    const int nc = col + dc;
+                    if (nc < 0 || nc >= width) {
+                        continue;
+                    }
+                    const double dist = std::hypot(static_cast<double>(dc), static_cast<double>(dr));
+                    if (dist < filter_radius_) {
+                        const double weight = filter_radius_ - dist;
+                        weighted_sum += weight * raw[model_.node_index(nc, nr)];
+                        weight_total += weight;
+                    }
+                }
+            }
+
+            filtered[id] = (weight_total > 0.0) ? (weighted_sum / weight_total) : raw[id];
+        }
+    }
+
+    return filtered;
+}
+
 std::vector<int> Optimizer::find_removal_candidates() const {
     // lokale Referenzen -> kürzer zu schreiben :)
     const std::vector<Node>& nodes = model_.nodes();
     const int n_nodes = static_cast<int>(nodes.size());
+    const std::vector<double> criterion = compute_filtered_energies();
 
-    // Paare (Energie, ID) sammeln. std::sort sortiert Paare nach dem ersten Eintrag,
+    // Paare (Filterenergie, ID) sammeln. std::sort sortiert Paare nach dem ersten Eintrag,
     // bei gleicher Energie nach der ID.
     std::vector<std::pair<double, int>> energy_id;
     for (int id = 0; id < n_nodes; ++id) {
         if (!nodes[id].get_active() || is_protected(id) || blocked_[id]) {
             continue;
         }
-        energy_id.push_back(std::make_pair(nodes[id].getEnergy(), id));
+        energy_id.push_back(std::make_pair(criterion[id], id));
     }
 
     //vergleicht nach Energie(.first), wenn diese gleich, dann nach der ID (.second)
@@ -297,12 +358,26 @@ bool Optimizer::can_remove(int id) const {
     return neighbors_stay_stable(id) && is_connected_without(id);
 }
     
-std::vector<int> Optimizer::remove_nodes(const std::vector<int>& candidates, int max_count) {
+std::vector<int> Optimizer::remove_nodes(const std::vector<int>& candidates, int max_count, int max_with_ties) {
     std::vector<int> removed;
+    if (max_with_ties < max_count) {
+        max_with_ties = max_count;
+    }
+
+    const std::vector<double> criterion = compute_filtered_energies();
 
     for (int id : candidates) {
         if (static_cast<int>(removed.size()) >= max_count) {
-            break;
+            if (static_cast<int>(removed.size()) >= max_with_ties || removed.empty()) {
+                break;
+            }
+            // Symmetriepartner mit praktisch identischer Filterenergie noch mitnehmen,
+            // damit eine ungerade Chargengroesse die Symmetrie nicht kuenstlich bricht.
+            const double last_val = criterion[removed.back()];
+            const double tol = 1e-9 * (1.0 + std::fabs(last_val));
+            if (std::fabs(criterion[id] - last_val) > tol) {
+                break;
+            }
         }
         // Sofort deaktivieren, damit der naechste Kandidat gegen den neuen Zustand geprueft wird
         if (can_remove(id)) {
@@ -406,7 +481,8 @@ void Optimizer::step() {
             count = 1;
         }
 
-        last_removed_ = remove_nodes(candidates, count);
+        const int tie_limit = had_rollback ? count : nodes_to_remove;
+        last_removed_ = remove_nodes(candidates, count, tie_limit);
         if (last_removed_.empty()) {
             // Nach eventuellen Fehlversuchen gueltige Verschiebungen wiederherstellen
             solve_displacements();
