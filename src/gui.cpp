@@ -45,9 +45,20 @@ void Gui::update_display_info() {
             ++active_springs;
         }
     }
-
-    const double target_sag_cells = 0.14 * static_cast<double>(model_.get_height());
-    disp_scale_ = (max_disp_ > 1e-12) ? (target_sag_cells / max_disp_) : 1.0;
+    // verformungs-skalierung
+    // nicht jedes mal neue normieren. sonst bleibt durchbiegung optisch ident 
+    const double height = static_cast<double>(model_.get_height());
+    if (optimizer_.get_iteration() == 0) {
+        const double target_sag_cells = 0.14 * height;
+        disp_scale_ = (max_disp_ > 1e-12) ? (target_sag_cells / max_disp_) : 1.0;
+    } else {
+        // Skalierung aus Iteration 0 beibehalten, damit groessere Verformung sichtbar wird,
+        // aber begrenzen, falls der Balken sonst aus dem Fenster ragen wuerde.
+        const double max_sag_cells = 0.35 * height;
+        if (max_disp_ * disp_scale_ > max_sag_cells && max_disp_ > 1e-12) {
+            disp_scale_ = max_sag_cells / max_disp_;
+        }
+    }
 
     std::ostringstream info_stream;
     info_stream << std::fixed << std::setprecision(2)
@@ -179,6 +190,11 @@ void Gui::run() {
         if (was_pressed(KEY_SPACE)) {
             show_deformed_ = !show_deformed_;
         }
+        // kein is_pressed verwenden. Fragt einmal pro frame ab, würde also bei längerem drücken zu vielen Itterationen fuehren 
+        if (was_pressed(KEY_S) && !optimizer_.is_finished()) {
+            optimizer_.step();
+            update_display_info();
+        }
 
         const int win_w = get_screen_width();
         const int win_h = get_screen_height();
@@ -206,7 +222,7 @@ void Gui::run() {
         } else {
             draw_text("Ansicht: UNVERFORMT", 24, 44, 20, 50, 50, 50);
         }
-        draw_text("[LEERTASTE] Zwischen unverformter und verformter Lage umschalten   |   [ESC] Beenden",
+        draw_text("[S] Einzelschritt   |   [LEERTASTE] Unverformt / Verformt   |   [ESC] Beenden",
                   24, win_h - 32, 16, 80, 80, 80);
 
         draw_beam(cell_size, offset_x, offset_y);
